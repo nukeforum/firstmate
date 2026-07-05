@@ -19,6 +19,7 @@
 </p>
 
 <h3 align="center">Talk to one agent. Ship with a crew.</h3>
+<p align="center"><em>This fork trades the high seas for deep space: same machinery, but your first mate runs the bridge of a starship (equal parts Star Wars, Cowboy Bebop, and Space Dandy). Tracks upstream <a href="https://github.com/kunchenguid/firstmate">kunchenguid/firstmate</a>.</em></p>
 
 <p align="center">
   <img alt="firstmate - talk to one agent, ship with a crew" src="assets/banner.png" width="100%" />
@@ -30,12 +31,12 @@ You can run one coding agent easily.
 But the moment you want three project tasks done in parallel - fixes, investigations, plans, audits - you become a tab-juggler: babysitting sessions, copy-pasting context between repos, forgetting which terminal had the failing test.
 
 firstmate flips the model.
-You talk to a single agent - the first mate - and it runs the crew for you: spawning autonomous agents in a visible session backend, giving each a clean git worktree, supervising them to completion, and handing you finished PRs, approved local merges, or standalone investigation reports.
+You talk to a single agent - the first mate on the bridge - and it runs the crew for you: spawning autonomous agents in a visible session backend, giving each a clean git worktree of its own hangar bay, supervising them to completion, and handing you finished PRs, approved local merges, or standalone investigation reports.
 For larger fleets, you can opt in to persistent secondmates: domain supervisors that are still ordinary direct reports, but run from their own isolated firstmate homes.
 There is no app to install; the orchestrator is `AGENTS.md`, bundled firstmate skills, and helper scripts that any terminal coding agent can follow.
 
 This is not an agent harness. This is not a single skill. This is not a CLI.
-This is.. a directory that turns any agent into your firstmate, and you the captain.
+This is.. a directory that turns any agent into your firstmate, your terminal into the bridge, and you the captain.
 
 ## Features
 
@@ -66,7 +67,7 @@ cd firstmate && claude   # launch your harness here; AGENTS.md takes over
 Then just talk:
 
 ```sh
-> ahoy! look at my github project xyz, then fix the flaky login test and add dark mode
+> yo! look at my github project xyz, then fix the flaky login test and add dark mode
 
 # firstmate checks its toolchain (asking your consent before installing anything),
 # clones the project under projects/, and spawns two crewmates in the active backend
