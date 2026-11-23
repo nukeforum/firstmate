@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
-# Post a completion follow-up for an X-linked task, up to three within a 7-day
-# window, and manage the link's counter.
+# Post a completion follow-up for an X-mode-linked task, up to three within a
+# 7-day window, and manage the link's counter.
 #
-# An X mention that spawned real work is linked to its task by fm-x-link.sh
-# (x_request/x_request_ts/x_followups in state/<id>.meta). When that task
-# reaches a genuine milestone (investigation done, build started, shipped,
-# failed), firstmate composes a public-safe outcome and posts it here as one of
-# up to three follow-ups, within the window. Past the window, past the cap, or
-# after --final, this clears the link so a later call is a clean no-op.
+# An X-mode mention that spawned real work is linked to its task by fm-x-link.sh
+# (x_request/x_request_ts/x_followups plus optional reply context in
+# state/<id>.meta). When that task reaches a genuine milestone (investigation
+# done, build started, shipped, failed), firstmate composes a public-safe outcome
+# and posts it here as one of up to three follow-ups, within the window. Past the
+# window, past the cap, or after --final, this clears the link so a later call is
+# a clean no-op.
 #
 # Detection (no reply text needed - cheap pre-check before composing a reply):
 #   fm-x-followup.sh --check <task-id>
@@ -15,6 +16,11 @@
 #                                      and cap)
 #     exit 1, silent               -> not linked, or window/cap exhausted (link
 #                                      pruned)
+#
+# Clear a legacy link without posting:
+#   fm-x-followup.sh --clear <task-id> [--expect-request <request-id>]
+#     idempotently removes only the X follow-up metadata for a typed terminal
+#     outcome. With --expect-request, a present link must match that request.
 #
 # Post (after composing the reply to a file or stdin):
 #   fm-x-followup.sh <task-id> [--image <path>] [--final] --text-file <path>
@@ -29,11 +35,18 @@
 #       locally-detected expiry, so an old relay (which only ever supported one
 #       follow-up) or an already-exhausted binding degrades gracefully instead
 #       of retrying forever.
+#       On fm-x-reply's fail-safe refusal (exit 8: platform or explicit budget
+#       unresolved): KEEPS the link and exits non-zero. This is a
+#       retryable hold, not an exhausted binding - retry once both values are
+#       recoverable rather than posting with a local default.
 #       On any other post failure: leaves the link in place so it can be
 #       retried, exit non-zero.
 #     Window or cap already exhausted: clears the link, posts nothing, exit 0
 #       (silent skip).
 #     Not linked: nothing to do, exit 0.
+#
+# An unknown dash-leading argument, a dash-leading task id, or more than one
+# text source is a usage error before the link is read or changed.
 #
 # --final marks this as the outcome reply: it always clears the link after a
 # successful post, even if follow-ups remain under the cap. Use it for the
@@ -43,9 +56,9 @@
 # Dry-run (FMX_DRY_RUN) flows through fm-x-reply.sh: the follow-up is recorded to
 # state/x-outbox/<request_id>.json instead of posted, and the counter/link are
 # mutated exactly as a live post would (increment-and-keep, or clear on --final
-# / cap), so the full loop runs end to end without a tweet. With --image, the
-# follow-up carries one local image attachment; if the reply text splits into a
-# thread, the relay attaches the image to the opener.
+# / cap), so the full loop runs end to end without a public post. With --image,
+# the follow-up carries one local image attachment; if the reply text splits
+# into a thread, the relay attaches the image to the opener.
 #
 # The window is FMX_FOLLOWUP_MAX_AGE_SECS (default 604800, 7 days). The cap is
 # FMX_FOLLOWUP_MAX_COUNT (default 3). FMX_NOW_OVERRIDE pins "now" for
@@ -58,23 +71,31 @@ FM_HOME="${FM_HOME:-${FM_ROOT_OVERRIDE:-$FM_ROOT}}"
 STATE="${FM_STATE_OVERRIDE:-$FM_HOME/state}"
 # shellcheck source=bin/fm-x-lib.sh
 . "$SCRIPT_DIR/fm-x-lib.sh"
+# shellcheck source=bin/fm-wake-lib.sh
+. "$SCRIPT_DIR/fm-wake-lib.sh"
 
 usage() {
-  echo "usage: fm-x-followup.sh --check <task-id> | <task-id> [--image <path>] [--final] --text-file <path> | <task-id> [--image <path>] [--final] -" >&2
+  echo "usage: fm-x-followup.sh --check <task-id> | --clear <task-id> [--expect-request <request-id>] | <task-id> [--image <path>] [--final] --text-file <path> | <task-id> [--image <path>] [--final] -" >&2
 }
 
 help() {
   cat <<'EOF'
 usage: fm-x-followup.sh --check <task-id>
+       fm-x-followup.sh --clear <task-id> [--expect-request <request-id>]
        fm-x-followup.sh <task-id> [--image <path>] [--final] --text-file <path>
        fm-x-followup.sh <task-id> [--image <path>] [--final] -
 
 Post a completion follow-up (up to 3 per link, within a 7-day window) for an
-X-linked task and manage the link's follow-up counter.
+X-mode-linked task and manage the link's follow-up counter.
+Unknown options and extra text arguments are refused before checking the link.
+Text beginning with '-' must be supplied through --text-file or stdin.
 
 Options:
   --check          Print the request_id when a follow-up is due.
-  --image <path>   Attach one local image file; threaded replies attach it to the opener tweet.
+  --clear          Clear only the X follow-up link; never post.
+  --expect-request <request-id>
+                   With --clear, require a present link to match this request.
+  --image <path>   Attach one local image file; threaded replies attach it to the opener tweet or message.
   --final          Clear the link after this post regardless of the remaining count.
   --text-file <path>
                    Read follow-up text from a file.
@@ -95,23 +116,41 @@ esac
 [ "$MAX_COUNT" -ge 1 ] 2>/dev/null || MAX_COUNT=3
 
 # Parse mode: --check is detection-only; otherwise it is a post, with the text
-# source (--text-file <path> | -) deferred until after the link/window/cap
-# check so a missing or exhausted link never consumes stdin or posts.
+# source (--text-file <path> | -) validated before the link/window/cap
+# check; the text itself is read only when the link is eligible to post.
 MODE=post
 case "${1:-}" in
   --help|-h) help; exit 0 ;;
 esac
 
 FINAL=0
-if [ "${1:-}" = --check ]; then
+EXPECT_REQUEST_SET=0
+EXPECT_REQUEST=
+if [ "${1:-}" = --clear ]; then
+  MODE=clear
+  ID=${2:-}
+  if [ "$#" -eq 4 ] && [ "${3:-}" = --expect-request ]; then
+    EXPECT_REQUEST_SET=1
+    EXPECT_REQUEST=${4-}
+    case "$EXPECT_REQUEST" in
+      ''|-*) usage; exit 2 ;;
+    esac
+  elif [ "$#" -ne 2 ]; then
+    usage
+    exit 2
+  fi
+  case "$ID" in ''|-*) usage; exit 2 ;; esac
+elif [ "${1:-}" = --check ]; then
   MODE=check
   ID=${2:-}
-  if [ -z "$ID" ] || [ "$#" -gt 2 ]; then usage; exit 2; fi
+  if [ "$#" -gt 2 ]; then usage; exit 2; fi
+  case "$ID" in ''|-*) usage; exit 2 ;; esac
 else
   ID=${1:-}
-  if [ -z "$ID" ]; then usage; exit 2; fi
+  case "$ID" in ''|-*) usage; exit 2 ;; esac
   shift
   TS_ARGS=()
+  TEXT_SOURCES=0
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --final)
@@ -120,18 +159,32 @@ else
       --image)
         TS_ARGS+=("$1")
         shift
-        if [ "$#" -lt 1 ] || [ -z "$1" ]; then
-          echo "fm-x-followup: missing --image path" >&2
-          usage
-          exit 2
-        fi
+        case "${1:-}" in
+          ''|-*) echo "fm-x-followup: missing --image path" >&2; usage; exit 2 ;;
+        esac
         TS_ARGS+=("$1")
         ;;
-      *) TS_ARGS+=("$1") ;;
+      --text-file)
+        TS_ARGS+=("$1")
+        shift
+        case "${1:-}" in
+          ''|-*) echo "fm-x-followup: missing --text-file path" >&2; usage; exit 2 ;;
+        esac
+        TS_ARGS+=("$1")
+        TEXT_SOURCES=$((TEXT_SOURCES + 1))
+        ;;
+      -) TS_ARGS+=("$1"); TEXT_SOURCES=$((TEXT_SOURCES + 1)) ;;
+      -*) echo "fm-x-followup: unknown option '$1' (follow-up text comes only from --text-file or stdin)" >&2; usage; exit 2 ;;
+      *) TS_ARGS+=("$1"); TEXT_SOURCES=$((TEXT_SOURCES + 1)) ;;
     esac
     shift
   done
-  if [ "${#TS_ARGS[@]}" -lt 1 ]; then usage; exit 2; fi
+  if [ "$TEXT_SOURCES" -gt 1 ]; then
+    echo "fm-x-followup: unexpected extra arguments (exactly one text source: --text-file <path> or -)" >&2
+    usage
+    exit 2
+  fi
+  if [ "$TEXT_SOURCES" -lt 1 ]; then usage; exit 2; fi
 fi
 
 case "$ID" in
@@ -139,14 +192,32 @@ case "$ID" in
 esac
 
 META="$STATE/$ID.meta"
+if [ -e "$META" ] || [ -L "$META" ]; then
+  fm_backlog_record_present "$META" "task record" "$STATE" \
+    || { echo "fm-x-followup: unsafe task record in state/$ID.meta" >&2; exit 1; }
+fi
+if [ "$MODE" = clear ]; then
+  if [ "$EXPECT_REQUEST_SET" -eq 1 ]; then
+    fmx_meta_link_clear "$META" "$EXPECT_REQUEST" \
+      || { echo "fm-x-followup: could not clear the link in state/$ID.meta" >&2; exit 1; }
+  else
+    fmx_meta_link_clear "$META" \
+      || { echo "fm-x-followup: could not clear the link in state/$ID.meta" >&2; exit 1; }
+  fi
+  printf '%s\n' "$ID"
+  exit 0
+fi
+
 RID=$(fmx_meta_get "$META" x_request)
 TS=$(fmx_meta_get "$META" x_request_ts)
 COUNT=$(fmx_meta_get "$META" x_followups)
+REQ_PLATFORM=$(fmx_meta_get "$META" x_platform)
+REQ_REPLY_MAX=$(fmx_meta_get "$META" x_reply_max_chars)
 case "$COUNT" in
   ''|*[!0-9]*) COUNT=0 ;;
 esac
 
-# Not linked: this task did not originate from an X mention. Detection fails;
+# Not linked: this task did not originate from an X-mode mention. Detection fails;
 # a post is simply a no-op success (firstmate need not special-case it).
 if [ -z "$RID" ]; then
   if [ "$MODE" = check ]; then
@@ -191,8 +262,21 @@ if [ "$MODE" = check ]; then
 fi
 
 # Post the follow-up. fm-x-reply owns text reading, thread-split, dry-run, the
-# endpoint, and the never-inline safety; we only pass the text source through.
-"$FM_ROOT/bin/fm-x-reply.sh" "$RID" --followup "${TS_ARGS[@]}" >/dev/null
+# endpoint, and the never-inline safety; we only pass the text source and any
+# recorded reply-platform context through.
+declare -a REPLY_ENV=()
+case "$REQ_PLATFORM" in
+  discord|x) REPLY_ENV+=("FMX_REPLY_PLATFORM=$REQ_PLATFORM") ;;
+esac
+case "$REQ_REPLY_MAX" in
+  ''|*[!0-9]*) ;;
+  *) REPLY_ENV+=("FMX_REPLY_MAX_CHARS=$REQ_REPLY_MAX") ;;
+esac
+if [ "${#REPLY_ENV[@]}" -gt 0 ]; then
+  env "${REPLY_ENV[@]}" "$FM_ROOT/bin/fm-x-reply.sh" "$RID" --followup "${TS_ARGS[@]}" >/dev/null
+else
+  "$FM_ROOT/bin/fm-x-reply.sh" "$RID" --followup "${TS_ARGS[@]}" >/dev/null
+fi
 post_rc=$?
 
 case "$post_rc" in
@@ -212,6 +296,15 @@ case "$post_rc" in
     fi
     printf '%s\n' "$RID"
     exit 0
+    ;;
+  8)
+    # fm-x-reply.sh refused this follow-up (exit 8) because it could not
+    # authoritatively determine both the reply platform and explicit budget.
+    # That is a RETRYABLE HOLD, not an exhausted binding: keep the link so
+    # the follow-up can post once both values are recoverable. Never clear the
+    # link here.
+    echo "fm-x-followup: follow-up for $ID held: reply context lacks an authoritative platform or explicit budget; left the link in place to retry once both values are recoverable" >&2
+    exit 1
     ;;
   9)
     # fm-x-reply.sh distinguishes a relay rejection of this specific follow-up
