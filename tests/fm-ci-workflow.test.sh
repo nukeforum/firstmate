@@ -174,7 +174,7 @@ end
 # association, head (head repository), number, run_id, skip_push, skip_macos,
 # needs (success, failure, or cancelled: the needed jobs' results that job
 # conditions and the Full suite verdict read), outcome (how every job that runs
-# concludes, read only by published_checks). A push event clears the PR fields,
+# concludes, read only by published_checks), branch (the pushed branch). A push event clears the PR fields,
 # which GitHub leaves empty there. Each resolver prepends this.
 # shellcheck disable=SC2016  # Ruby text, not shell expansions
 CONTEXT_RUBY='
@@ -183,7 +183,7 @@ def simulated_context(workflow_name, overrides)
     "event" => "pull_request", "action" => "synchronize", "label" => "",
     "labels" => "", "association" => "NONE", "head" => "contributor/firstmate",
     "number" => "108", "run_id" => "900001", "skip_push" => "", "skip_macos" => "",
-    "needs" => "success", "outcome" => "success",
+    "needs" => "success", "outcome" => "success", "branch" => "main",
   }
   if overrides.any? { |pair| pair == "event=push" }
     o.merge!("action" => "", "association" => "", "head" => "", "number" => "")
@@ -204,6 +204,7 @@ def simulated_context(workflow_name, overrides)
     "github.event.pull_request.head.repo.full_name" => o["head"],
     "github.event.pull_request.number" => o["number"],
     "github.run_id" => o["run_id"],
+    "github.ref_name" => o["branch"],
     "vars.FM_CI_SKIP_PUSH" => o["skip_push"],
     "vars.FM_CI_SKIP_MACOS" => o["skip_macos"],
     "needs.status" => o["needs"],
@@ -382,7 +383,7 @@ test_separate_prs_do_not_cancel_each_other() {
 # DOP-167 "newest merge's run only": main pushes share one group that cancels
 # the older run, and never share a group with a PR run.
 test_main_pushes_keep_only_the_newest_run() {
-  local first second pr
+  local first second pr other_branch
   first=$(resolve_concurrency event=push run_id=900010) || fail "could not resolve push concurrency"
   second=$(resolve_concurrency event=push run_id=900011) || fail "could not resolve push concurrency"
   pr=$(resolve_concurrency number=108 run_id=900012) || fail "could not resolve PR concurrency"
@@ -392,7 +393,11 @@ test_main_pushes_keep_only_the_newest_run() {
     || fail "a newer main push must cancel the older main run, got $(cancel_of "$first")"
   [ "$(group_of "$first")" != "$(group_of "$pr")" ] \
     || fail "a PR run must never share the main push group ($(group_of "$first"))"
-  pass "close main pushes keep only the newest run, apart from every PR group"
+  other_branch=$(resolve_concurrency event=push run_id=900013 branch=spacefaring-theme) \
+    || fail "could not resolve push concurrency"
+  [ "$(group_of "$first")" != "$(group_of "$other_branch")" ] \
+    || fail "a push to another branch must not cancel main's run ($(group_of "$first"))"
+  pass "close main pushes keep only the newest run, apart from other branches and every PR group"
 }
 
 # DOP-167: adding any other label neither starts nor cancels a run, while the
