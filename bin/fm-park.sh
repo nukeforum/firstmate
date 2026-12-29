@@ -625,7 +625,7 @@ slot_lease() {  # <id>
   # treehouse lease refuses to take again, so this task's own lease counts.
   secs=$(step_secs 60) || return 1
   holder=$( (cd "$project" && fm_run_timed "$secs" treehouse status --json "${root[@]}") 2>/dev/null \
-    | jq -r --arg p "$(CDPATH='' cd -- "$wt" && pwd -P)" \
+    | jq -r --arg p "$(fm_treehouse_registered_path "$wt")" \
       '[.[] | select(.status == "leased" and .path == $p) | .lease_holder] | first // empty' 2>/dev/null) || holder=
   if [ "$holder" = "$id" ]; then
     printf 'yes\n'

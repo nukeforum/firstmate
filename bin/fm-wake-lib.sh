@@ -2131,6 +2131,32 @@ fm_treehouse_pool_slot() {  # <project-dir> <worktree>
   [ "$project_common" = "$slot_common" ]
 }
 
+# The path Treehouse itself registered for a pool slot. Treehouse compares paths
+# as strings, while Firstmate records resolved ones, so behind a symlink (/home
+# on Fedora Atomic, a relocated pool) the two differ: 2.x refuses the resolved
+# path, and 3.1.8 accepts it but registers the slot twice and leaves the original
+# entry leased. Hand Treehouse this path for any call that changes a slot.
+# A path its pool does not register is printed unchanged.
+fm_treehouse_registered_path() {  # <worktree>
+  local worktree=$1 slot state paths path
+  slot=$(CDPATH='' cd -- "$worktree" 2>/dev/null && pwd -P) || { printf '%s\n' "$worktree"; return 0; }
+  state="$(dirname "$(dirname "$slot")")/treehouse-state.json"
+  [ -f "$state" ] || { printf '%s\n' "$worktree"; return 0; }
+  paths=$(jq -r '.worktrees[]?.path // empty' "$state") || {
+    echo "error: cannot read the Treehouse pool record $state, so the registered path of $worktree is unknown" >&2
+    return 1
+  }
+  while IFS= read -r path; do
+    if [ "$(CDPATH='' cd -- "$path" 2>/dev/null && pwd -P)" = "$slot" ]; then
+      printf '%s\n' "$path"
+      return 0
+    fi
+  done <<EOF
+$paths
+EOF
+  printf '%s\n' "$worktree"
+}
+
 # Slot-owner claim: which task a Treehouse pool slot currently belongs to.
 #
 # Treehouse can record ownership durably: `treehouse get --lease --lease-holder`

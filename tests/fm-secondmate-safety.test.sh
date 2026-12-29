@@ -304,16 +304,19 @@ test_home_seed_uses_treehouse_acquired_home() {
 }
 
 test_home_seed_returns_treehouse_acquired_home_on_assignment_failure() {
-  local home acquired acquired_abs fakebin log err
+  local home acquired registered fakebin log err
   home="$TMP_ROOT/dash-fail-home"
-  acquired="$TMP_ROOT/dash-fail-acquired-home"
+  acquired="$TMP_ROOT/dash-fail-pool/1/firstmate"
+  registered="$TMP_ROOT/dash-fail-linked-pool/1/firstmate"
   err="$TMP_ROOT/dash-fail.err"
   mkdir -p "$home/projects" "$home/data" "$home/state"
   fm_git_init_commit "$home/projects/alpha"
   fm_git_add_origin "$home/projects/alpha" "$TMP_ROOT/remotes/dash-fail-alpha.git"
   printf '%s\n' '- alpha [direct-PR] - alpha project (added 2026-06-22)' > "$home/data/projects.md"
+  mkdir -p "$(dirname "$acquired")"
   git clone --quiet "$ROOT" "$acquired"
-  acquired_abs=$(cd "$acquired" && pwd -P)
+  ln -s dash-fail-pool "$TMP_ROOT/dash-fail-linked-pool"
+  printf '{"worktrees":[{"name":"1","path":"%s"}]}\n' "$registered" > "$TMP_ROOT/dash-fail-pool/treehouse-state.json"
   printf 'other\n' > "$acquired/.fm-secondmate-home"
   fakebin=$(make_fake_tmux "$TMP_ROOT/dash-fail-fake")
   log="$TMP_ROOT/dash-fail-fake/tmux.log"
@@ -324,8 +327,8 @@ test_home_seed_returns_treehouse_acquired_home_on_assignment_failure() {
     fail "seed reused an acquired home marked for another secondmate"
   fi
   grep -F 'already marked for other' "$err" >/dev/null || fail "seed did not explain acquired marked-home rejection"
-  grep -F "treehouse return --force $acquired_abs" "$log" >/dev/null \
-    || fail "failed acquired seed did not return the home through treehouse"
+  grep -F "treehouse return --force $registered" "$log" >/dev/null \
+    || fail "failed acquired seed did not return the home under its registered path"
   if [ -f "$home/data/secondmates.md" ] && grep -F -- '- dash ' "$home/data/secondmates.md" >/dev/null; then
     fail "failed acquired seed left a registry route"
   fi

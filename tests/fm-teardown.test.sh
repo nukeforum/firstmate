@@ -2301,6 +2301,7 @@ add_treehouse_log_destroy() {
   cat > "$case_dir/fakebin/treehouse" <<SH
 #!/usr/bin/env bash
 if [ "\${1:-}" = return ]; then
+  printf '%s\n' "\$*" >> "$case_dir/treehouse-return.log"
   shift
   wt=
   for a in "\$@"; do
@@ -2345,6 +2346,59 @@ test_returned_pool_slot_is_destroyed_when_opted_in() {
   assert_no_grep "include-" "$case_dir/treehouse-destroy.log" \
     "pool-slot-destroyed: destroy must stay safe-by-default, never pass an --include-* override"
   pass "config/reclaim-pool-slots opts a home into destroying a cleanly returned pool slot"
+}
+
+# On a host where /home links to /var/home, Treehouse registers a slot under the
+# $HOME spelling while the task record holds the resolved one. Treehouse 2.x
+# refuses the resolved spelling and 3.1.8 accepts it but registers the slot a
+# second time, leaving the original entry leased, so both calls must use the
+# registered spelling.
+test_slot_registered_through_a_symlink_is_released_under_that_spelling() {
+  local case_dir wt linked rc
+  case_dir=$(make_case pool-slot-symlinked)
+  wt=$(move_case_to_pool_slot "$case_dir" 8)
+  wt=$(cd "$wt" && pwd -P)
+  ln -s pool "$case_dir/linked-pool"
+  linked="$case_dir/linked-pool/8/repo"
+  printf '{"worktrees":[{"name":"7","path":"%s"},{"name":"8","path":"%s"}]}\n' \
+    "$case_dir/linked-pool/7/repo" "$linked" > "$case_dir/pool/treehouse-state.json"
+  write_meta "$case_dir" no-mistakes scout "$wt"
+  prepare_scout_teardown "$case_dir"
+  add_treehouse_log_destroy "$case_dir"
+  : > "$case_dir/config/reclaim-pool-slots"
+
+  set +e
+  FM_HOME="$case_dir" run_teardown "$case_dir" > "$case_dir/stdout" 2> "$case_dir/stderr"
+  rc=$?
+  set -e
+
+  expect_code 0 "$rc" "pool-slot-symlinked: teardown should succeed"
+  assert_grep "return --force $linked" "$case_dir/treehouse-return.log" \
+    "pool-slot-symlinked: the return did not use the registered spelling"
+  assert_grep "destroy $linked --yes" "$case_dir/treehouse-destroy.log" \
+    "pool-slot-symlinked: the destroy did not use the registered spelling"
+  pass "a slot registered through a symlink is returned and destroyed under its registered spelling"
+}
+
+test_slot_its_pool_does_not_register_keeps_the_recorded_path() {
+  local case_dir wt rc
+  case_dir=$(make_case pool-slot-unregistered)
+  wt=$(move_case_to_pool_slot "$case_dir" 9)
+  printf '{"worktrees":[{"name":"7","path":"%s"}]}\n' "$case_dir/pool/7/repo" \
+    > "$case_dir/pool/treehouse-state.json"
+  write_meta "$case_dir" no-mistakes scout "$wt"
+  prepare_scout_teardown "$case_dir"
+  add_treehouse_log_destroy "$case_dir"
+
+  set +e
+  FM_HOME="$case_dir" run_teardown "$case_dir" > "$case_dir/stdout" 2> "$case_dir/stderr"
+  rc=$?
+  set -e
+
+  expect_code 0 "$rc" "pool-slot-unregistered: teardown should succeed"
+  assert_grep "return --force $wt" "$case_dir/treehouse-return.log" \
+    "pool-slot-unregistered: the recorded path was not passed through"
+  pass "a slot its pool does not register is returned under the recorded path"
 }
 
 test_unmerged_pool_slot_is_kept_after_destroy_skip() {
@@ -6852,6 +6906,8 @@ test_dirty_return_warns_which_slot_was_lost
 test_dirty_return_warns_even_when_a_later_step_refuses
 test_forced_secondmate_child_scout_nested_clone_returns_clean
 test_returned_pool_slot_is_destroyed_when_opted_in
+test_slot_registered_through_a_symlink_is_released_under_that_spelling
+test_slot_its_pool_does_not_register_keeps_the_recorded_path
 test_unmerged_pool_slot_is_kept_after_destroy_skip
 test_pool_slot_is_kept_by_default_without_opt_in
 test_forced_secondmate_dirty_child_return_warns_and_completes

@@ -796,6 +796,15 @@ test_repark_reuses_its_own_lease_and_refuses_a_foreign_one() {
   ! grep -q '^lease ' "$w/treehouse.log" || fail "own-lease: leased the slot a second time"
   grep -qx "slot_leased=yes" "$w/state/lane.review-park" || fail "own-lease: record does not note the lease"
 
+  w=$(make_world linked-lease "$GH_URL")
+  gh_fixture "$w/gh.1.json"
+  ln -s root "$w/linked-root"
+  wt="$w/linked-root/.treehouse/repo-1/3/repo"
+  printf '{"worktrees":[{"name":"3","path":"%s"}]}\n' "$wt" > "$w/root/.treehouse/repo-1/treehouse-state.json"
+  printf '[{"name":"3","path":"%s","status":"leased","lease_holder":"lane"}]\n' "$wt" > "$w/treehouse.status.json"
+  out=$(run_park "$w" park lane 2>&1) || fail "linked-lease: park refused: $out"
+  ! grep -q '^lease ' "$w/treehouse.log" || fail "linked-lease: did not recognize its own lease behind a symlink"
+
   w=$(make_world foreign-lease "$GH_URL")
   gh_fixture "$w/gh.1.json"
   wt=$(cd "$(fm_meta_get_test "$w" worktree)" && pwd -P)
