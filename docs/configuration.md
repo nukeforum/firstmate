@@ -1715,6 +1715,14 @@ The file is per home and is not inherited by secondmate homes.
 To stop following the branch, remove the file; a primary already ahead of `origin` is then reported as diverged until it is brought back by hand.
 The script's header owns the exact parsing and the per-home outcome lines.
 
+## Upstream lag report (config/upstream-lag)
+
+The optional local, gitignored `config/upstream-lag` makes session start report how far a fork has fallen behind the repository it was forked from, which `/updatefirstmate` cannot see because it follows the fork's own remote.
+It holds one line, `<remote> <branch>`, for example `upstream main`, naming a remote that already exists in this repository; when the file is absent, nothing is fetched or reported.
+The report only fetches; it never merges or pushes.
+[`bin/fm-upstream-lag.sh`](../bin/fm-upstream-lag.sh)'s header owns the lines it prints and the age at which a lag asks for attention.
+The file is per home and is not inherited by secondmate homes.
+
 ## Secondmate routes (data/secondmates.md)
 
 Persistent secondmate routes live locally in `data/secondmates.md`.

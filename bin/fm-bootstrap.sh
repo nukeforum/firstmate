@@ -26,6 +26,9 @@
 #                 "SECONDMATE_LIVENESS: secondmate <id>: skipped: <reason>|respawn failed after <cause>: <reason>",
 #                 "SECONDMATE_HANDOFF: secondmate <id>: pending delivery: <n> item(s)",
 #                 "FMX: X mode on ..." or "FMX: X mode off ...",
+#                 "UPSTREAM_LAG: <n> commits behind <remote>/<branch>; ..." or
+#                 "UPSTREAM_LAG: unknown: <reason>" (only with
+#                 config/upstream-lag present; bin/fm-upstream-lag.sh owns it),
 #                 "TREEHOUSE_POOL_REPORT: <pool finding or scan summary>" (only when
 #                 the config/treehouse-pool-report presence flag exists).
 #          When a RUNNING secondmate home is fast-forwarded, its target is
@@ -1830,6 +1833,9 @@ if [ "${FM_BOOTSTRAP_DETECT_ONLY:-0}" != 1 ]; then
       __fm_timing_stamp=$(fm_timing_now_ms)
       secondmate_handoff_resume
       fm_timing_record phase handoff-delivery "$__fm_timing_stamp"
+    fi
+    if network_sweep_authorized 'upstream comparison'; then
+      "$SCRIPT_DIR/fm-upstream-lag.sh"
     fi
   fi
   # x_mode_setup writes local Relay artifacts only and never leaves the machine.
